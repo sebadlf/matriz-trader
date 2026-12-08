@@ -1,6 +1,7 @@
 """Dependencias compartidas de la API (`SessionDep`) y ciclo de vida de la app (AC-22)."""
 
 import json
+from pathlib import Path
 
 import pytest
 from fastapi import APIRouter, FastAPI
@@ -11,6 +12,7 @@ from app.api.deps import SessionDep
 from app.core.config import get_settings
 from app.db.session import build_engine, build_session_factory
 from app.main import create_app, lifespan
+from app.services.utils_instrument import TickSizeConfigLoadError, get_tick_size_config
 from tests.conftest import TEST_CREDENTIALS, TEST_DATABASE_URL
 
 
@@ -78,3 +80,52 @@ async def test_lifespan_logs_external_hosts(
         TEST_CREDENTIALS["MARKET_DATA_CLIENT_ID"],
     ):
         assert secret not in out
+
+
+async def test_lifespan_logs_tick_sizes_loaded(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("APP_ENV", "production")  # salida JSON
+    monkeypatch.setenv("LOG_LEVEL", "info")
+    get_settings.cache_clear()
+    get_tick_size_config.cache_clear()
+    app = create_app()
+    try:
+        async with lifespan(app):
+            expected_version = get_tick_size_config().version
+    finally:
+        get_settings.cache_clear()
+        get_tick_size_config.cache_clear()
+
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line[:1] == "{"]
+    loaded = [e for e in events if e["event"] == "tick_sizes_loaded"]
+    assert len(loaded) == 1
+    assert loaded[0]["version"] == expected_version
+    assert loaded[0]["file"].endswith("tick_sizes.toml")
+
+
+async def test_lifespan_fails_with_invalid_tick_sizes_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """AC-16: con un TOML inválido el backend no arranca y el error nombra archivo y tabla."""
+    versioned = get_settings().tick_sizes_file.read_text(encoding="utf-8")
+    invalid = versioned.replace("tick =", "tick = -1 #", 1)  # primer rango de la primera tabla
+    assert invalid != versioned
+    bad_file = tmp_path / "tick_sizes.toml"
+    bad_file.write_text(invalid, encoding="utf-8")
+    monkeypatch.setenv("TICK_SIZES_FILE", str(bad_file))
+    get_settings.cache_clear()
+    get_tick_size_config.cache_clear()
+    app = create_app()
+    try:
+        with pytest.raises(TickSizeConfigLoadError) as exc_info:
+            async with lifespan(app):
+                pytest.fail("el lifespan no debería arrancar con un TOML de ticks inválido")
+    finally:
+        get_settings.cache_clear()
+        get_tick_size_config.cache_clear()
+
+    message = str(exc_info.value)
+    assert str(bad_file) in message
+    assert "tablas." in message
+    assert not hasattr(app.state, "session_factory")

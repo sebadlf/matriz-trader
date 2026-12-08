@@ -72,6 +72,7 @@ backend/
 - **Precios, cantidades y montos son `Decimal`, nunca `float`.** Usá los tipos de `app/domain/numeric.py`: `Price`, `Quantity` y `Money` (`Annotated[Decimal, ...]`, se serializan como string en JSON). Un campo de esquema cuyo nombre contenga `price`, `qty`, `quantity`, `amount`, `notional`, `money`, `pnl` o `balance` tiene que ser `Decimal` — lo verifica `tests/test_domain_types.py`.
 - Las columnas monetarias son `Numeric(precision, scale)` con `asdecimal=True`, nunca `Float` — lo verifica `tests/test_domain_types.py`.
 - Las operaciones usan `DECIMAL_CONTEXT` (`ROUND_HALF_EVEN`). El redondeo a tick se hace con `round_to_tick(price, tick)` — lo verifica `tests/test_numeric.py` (Hypothesis: idempotencia, conmutatividad y serialización sin pérdida).
+- **Los ticks por tipo de instrumento están en `config/tick_sizes.toml`** (ruta en `TICK_SIZES_FILE`), no en el código. Cuando BYMA publique un anexo nuevo o cambie el Panel líder, se edita ese archivo, se actualiza la tabla esperada de `tests/test_tick_size_config_file.py` y se reinicia el backend. Un TOML inválido impide arrancar — lo verifican `tests/test_tick_size_config_file.py` y el `lifespan`.
 - **Toda fecha tiene zona horaria y está en UTC.** Prohibidos `datetime.utcnow()` y `datetime.now()` sin `tz` — lo verifica Ruff (`DTZ`, `TID251`).
 - La hora actual se obtiene del `Clock` inyectable (`app/core/clock.py`): en las rutas, con `ClockDep`; en los tests, con `app.dependency_overrides[get_clock]`. No llames a `datetime.now(UTC)` en lógica de negocio que haya que testear.
 

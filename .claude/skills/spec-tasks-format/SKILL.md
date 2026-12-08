@@ -12,7 +12,7 @@ parse simply does not exist as far as Build is concerned.
 
 ```
 - [ ] T1: Add the format skill bodies - _outcome: four SKILL.md files seeded_
-- [ ] T4 @frontend-implementer: Render the format-check strip above the gate bar
+- [ ] T4 @frontend-expert: Render the format-check strip above the gate bar
 - [x] T2: Extract the default library into its own module
 ```
 
@@ -21,6 +21,10 @@ parse simply does not exist as far as Build is concerned.
   `- [ ] **T1**: ...` is not a task.
 - Optionally `@agent-name` right after the id, and nowhere else - an `@name` later in
   the sentence is ignored.
+- In a workspace of several repositories (Octo says so, and lists their ids), the task's
+  one repository in brackets right after the id: `- [ ] T5 [api] @backend-expert: ...`.
+  The run starts inside that repository; a task with no tag does not run. Leave the tag
+  out entirely when the workspace is a single repository.
 - Then `:` and the description. End with `- _outcome: ..._` so the run knows what
   finishing looks like.
 

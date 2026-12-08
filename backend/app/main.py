@@ -18,6 +18,7 @@ from app.api.router import api_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.session import build_engine, build_session_factory
+from app.services.utils_instrument import get_tick_size_config
 
 logger = structlog.get_logger(__name__)
 
@@ -35,6 +36,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         market_data_host=settings.market_data_base_url.host,
         market_data_auth_host=settings.market_data_auth0_token_url.host,
     )
+    # Un TOML de ticks faltante o inválido corta el arranque con un error que nombra el
+    # archivo y la tabla: nunca se arranca con una tabla parcial.
+    tick_sizes = get_tick_size_config()
+    logger.info("tick_sizes_loaded", version=tick_sizes.version, file=str(settings.tick_sizes_file))
     engine = build_engine(str(settings.database_url))
     app.state.session_factory = build_session_factory(engine)
     try:

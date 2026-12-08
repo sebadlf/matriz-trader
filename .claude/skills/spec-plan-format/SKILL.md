@@ -55,7 +55,19 @@ parsable task line is treated as absent and **blocks the gate**.
 
 Task lines: a plain checkbox, the bare id, then a colon. Never wrap the id or the
 checkbox in emphasis - `- [ ] **T1**: ...` does not parse. Name a specialist when the
-task clearly belongs to one: `- [ ] T4 @frontend-implementer: ...`.
+task clearly belongs to one: `- [ ] T4 @frontend-expert: ...`.
+
+## When the workspace has several repositories
+
+Octo says so at the top of the prompt, with each repository's id. Then, and only then:
+
+- Paths in `## Affected files` are written `<repo-id>/<path>:<line>` -
+  `` `api/src/routes/orders.ts:88` ``.
+- Every task names its one repository in brackets right after the id:
+  `- [ ] T1 [api]: ...`, `- [ ] T2 [web] @frontend-expert: ...`. A task with no tag,
+  or with an id that is not in the list, cannot run and **blocks the gate**.
+- A change that crosses repositories is one task per repository, the dependent one in
+  a later wave. Write the contract between them once, as code, in an area section.
 
 ## 7. `## Open Questions`, then `## Critical Decisions`
 

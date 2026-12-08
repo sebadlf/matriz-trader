@@ -9,11 +9,22 @@ from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient, Response
 
 from app.api.errors import PROBLEM_MEDIA_TYPE
-from app.domain.errors import DomainError
+from app.domain.errors import (
+    BasePriceUnavailableError,
+    DomainError,
+    MarketDataSymbolNotFoundError,
+    TickSizeNotDefinedError,
+)
 from app.main import create_app
 from app.scripts.export_openapi import OUTPUT
 
 PROBLEM_KEYS = {"type", "title", "status", "detail", "instance", "correlation_id"}
+
+INSTRUMENT_ERRORS: dict[str, DomainError] = {
+    "symbol-not-found": MarketDataSymbolNotFoundError("Sin market data para GGAL"),
+    "base-price": BasePriceUnavailableError("GGAL no tiene precio base disponible"),
+    "tick-size": TickSizeNotDefinedError("GGAL (FUTURO) no tiene tabla de ticks"),
+}
 
 
 class OrderRejectedError(DomainError):
@@ -36,6 +47,10 @@ def _build_test_app() -> FastAPI:
     @app.get("/_test/domain-subclass")
     async def raise_domain_subclass() -> None:
         raise OrderRejectedError("Kill switch activo")
+
+    @app.get("/_test/instrument/{name}")
+    async def raise_instrument_error(name: str) -> None:
+        raise INSTRUMENT_ERRORS[name]
 
     @app.get("/_test/nonstandard")
     async def raise_nonstandard_status() -> None:
@@ -108,6 +123,25 @@ async def test_domain_error_subclass_uses_its_status_and_title(error_client: Asy
     body = _assert_problem(response, 409, "/_test/domain-subclass")
     assert body["title"] == "Orden rechazada"
     assert body["detail"] == "Kill switch activo"
+
+
+@pytest.mark.parametrize(
+    ("name", "status", "title"),
+    [
+        ("symbol-not-found", 404, "Símbolo sin market data"),
+        ("base-price", 422, "Precio base no disponible"),
+        ("tick-size", 422, "Tick size no definido"),
+    ],
+)
+async def test_instrument_errors_return_problem(
+    error_client: AsyncClient, name: str, status: int, title: str
+) -> None:
+    path = f"/_test/instrument/{name}"
+    response = await error_client.get(path)
+    body = _assert_problem(response, status, path)
+    assert body["title"] == title
+    assert body["detail"] == INSTRUMENT_ERRORS[name].detail
+    assert "GGAL" in body["detail"]
 
 
 async def test_unhandled_exception_returns_500_without_traceback(

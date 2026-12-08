@@ -45,6 +45,8 @@ services:
     volumes:
       # Código montado: uvicorn --reload detecta los cambios en backend/app (AC-29).
       - ./backend/app:/app/app
+      # Tick sizes montados: editar el TOML y reiniciar, sin rebuild (AC-14).
+      - ./backend/config:/app/config:ro
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     depends_on:

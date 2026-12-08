@@ -1,0 +1,11 @@
+{
+  "id": "en-utils-instrument",
+  "name": "En utils_instrument",
+  "kind": "feature",
+  "phase": "done",
+  "path": "/Users/sebadlf/development/matriz-trader/.octo/specs/en-utils-instrument",
+  "createdAt": "2026-12-08T00:07:57.243Z",
+  "updatedAt": "2026-12-08T13:41:56.485Z",
+  "brief": "En utils_instrument.py, quiero generar dos nuevas funciones:\n\nget_base_price(symbol): devuelve el ultimo precio operado, el precio de apertura, o el de cierre del dia anterior para el symbol.\n\nget_tick_size(symbol, side: BuyOrSell): devuelve el tick size para el symbol. Dependiendo si el side es Buy o Sell. Los incrementos/decrementos deben ser modelados a partir de la tabla del documento byma-docs/BYMA-CIR3569-Anexo_tick_size.pdf. En lugar de hacer una logica ad-hoc, quiero tener un archivo de configuracion en la base del proyecto que este versionado pero me permita cambiar los valores cuando sea que el regulador lo haga. Quiero que la configuracion sea por tipo de instrumento utilizando rangos de precio como esta en el documento. Internamente la funcion debe usar get_instrument_type para obtener el tipo de instrumento y luego buscar el tick size en el archivo de configuracion.",
+  "branch": "feat/en-utils-instrument"
+}

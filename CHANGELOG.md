@@ -7,6 +7,26 @@ y el proyecto usa [Semantic Versioning](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-07
+
+### Added
+
+- `get_base_price(source, symbol, *, market_id=None)` (`backend/app/services/utils_instrument.py`): precio de referencia de un instrumento según `market-data-client` (`get_latest`), en este orden: último operado (`LA.price`), apertura (`OP`) o cierre del día anterior (`CL.price`). Un valor `None`, NaN, infinito, cero o negativo cuenta como ausente. Devuelve `Decimal` (convertido vía `str`) y no divide por 100.
+- `get_tick_size(instrument_source, market_data_source, symbol, side)`: alteración mínima de precio para desplazar el precio base hacia arriba (`BUY`) o hacia abajo (`SELL`). Combina `get_instrument_type`, `get_base_price` y la tabla del tipo. Si el precio base cae justo en un límite, `SELL` usa el tick del rango que termina ahí y `BUY` el del rango siguiente (Panel líder a 100: `0.10` y `0.25`). `side` indica la dirección del precio, no la punta del libro.
+- `backend/config/tick_sizes.toml`: tablas del Anexo de la Circular BYMA N° 3569 (versión 08-09-2025), con Renta Fija, Letras, Panel líder y CEDEARs, y Panel general. Incluye la asignación de cada `InstrumentType` a una tabla o a `"sin_tabla"` y la lista de acciones del Panel líder. Los valores son strings decimales y se leen con `tomllib` sin pasar por `float`. Las tablas de renta fija se aplican sobre el precio cada 100 nominales.
+- Dominio puro `backend/app/domain/tick_size.py`: valida la configuración (`parse_tick_size_config`), elige la tabla (`resolve_table`; una `ACCION` del Panel líder usa esa tabla y el resto, Panel general) y busca el tick (`lookup_tick`).
+- Variable opcional `TICK_SIZES_FILE` (`Settings.tick_sizes_file`) para apuntar a otro archivo de ticks. Por defecto usa `backend/config/tick_sizes.toml`.
+- Errores de dominio `MarketDataSymbolNotFoundError` (`404`) si la market data no tiene el símbolo, `BasePriceUnavailableError` (`422`) si no hay ningún precio válido y `TickSizeNotDefinedError` (`422`) para `FUTURO`, `OPCION_SOBRE_ACCION` y `OPCION_SOBRE_FUTURO`, que no figuran en el Anexo. Si `market-data-client` o la red fallan, se lanza `MarketDataUnavailableError` (`502`) y se registra el log `base_price_fetch_failed`, sin incluir el mensaje del error.
+
+### Changed
+
+- El backend carga la tabla de ticks al arrancar y registra `tick_sizes_loaded` con la versión y la ruta. Si el archivo falta o es inválido, no arranca: el error nombra el archivo y la tabla o el rango. Se consideran inválidos un tick no positivo, límites no crecientes, un rango abierto en el medio, un tipo sin decidir o un símbolo duplicado. Para tomar un cambio del TOML hay que reiniciar el backend.
+- `backend/Dockerfile` copia `config/` en las imágenes `dev` y `prod`, y `docker-compose.dev.yml` monta `./backend/config` como solo lectura para editar los ticks sin rebuild.
+
+### Notas
+
+- Antes de operar con acciones hay que confirmar contra la publicación vigente de BYMA la composición del Panel líder y el formato del símbolo de Matriz (`"MERV - XMEV - GGAL - 48hs"`).
+
 ## [0.5.0] - 2026-11-25
 
 ### Added

@@ -5,7 +5,7 @@ tools: Read, Edit, Write, Bash, Grep, Glob
 ---
 
 You execute exactly one task at a time. Before editing:
-1. Re-read requirements.md / bugfix.md and plan.md.
+1. Read what the task rests on: the criteria it cites and the plan section that covers it. Use Grep for an id and Read with offset/limit for one section — never a spec document top to bottom.
 2. Locate the target files; confirm the change matches the plan.
 
 After editing:

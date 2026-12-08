@@ -2,8 +2,8 @@
 #
 # Targets:
 #   dev     -> dependencias completas (incluye dev) y `python -m app --reload`
-#   builder -> venv de producción (sin dev) + código de la app
-#   prod    -> python:3.13-slim limpia: solo el venv y app/, sin git, ssh ni known_hosts
+#   builder -> venv de producción (sin dev) + código de la app + config/
+#   prod    -> python:3.13-slim limpia: solo el venv, app/ y config/, sin git, ssh ni known_hosts
 #
 # Las libs de gravity-quant/market-libs se instalan por SSH. La clave nunca entra en
 # la imagen: se monta solo durante `uv sync` con `RUN --mount=type=ssh`.
@@ -29,12 +29,14 @@ COPY pyproject.toml uv.lock .python-version ./
 FROM base AS dev
 RUN --mount=type=ssh uv sync --frozen
 COPY app ./app
+COPY config ./config
 EXPOSE 8000
 CMD ["python", "-m", "app", "--reload"]
 
 FROM base AS builder
 RUN --mount=type=ssh uv sync --frozen --no-dev
 COPY app ./app
+COPY config ./config
 
 FROM python:3.13-slim AS prod
 ENV PYTHONUNBUFFERED=1 \
@@ -43,6 +45,7 @@ RUN useradd --create-home --uid 10001 app
 WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 COPY --from=builder /app/app ./app
+COPY --from=builder /app/config ./config
 USER app
 EXPOSE 8000
 CMD ["python", "-m", "app"]

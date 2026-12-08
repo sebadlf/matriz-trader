@@ -11,6 +11,7 @@ import structlog
 from pydantic import HttpUrl
 
 from app.core.config import (
+    DEFAULT_TICK_SIZES_FILE,
     MARKET_DATA_BASE_URL_DEFAULT,
     PRIMARY_BASE_URL_DEFAULT,
     ROOT_ENV_FILE,
@@ -38,6 +39,40 @@ def _run_app(**overrides: str) -> subprocess.CompletedProcess[str]:
 
 def test_root_env_file_points_to_repo_root() -> None:
     assert BACKEND_DIR.parent / ".env" == ROOT_ENV_FILE
+
+
+def test_default_tick_sizes_file_points_to_backend_config() -> None:
+    assert BACKEND_DIR / "config" / "tick_sizes.toml" == DEFAULT_TICK_SIZES_FILE
+
+
+def test_tick_sizes_file_defaults_to_backend_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    """AC-14: WHEN no se define `TICK_SIZES_FILE` THEN se usa `backend/config/tick_sizes.toml`."""
+    monkeypatch.delenv("TICK_SIZES_FILE", raising=False)
+
+    settings = Settings(_env_file=None)
+
+    assert settings.tick_sizes_file == DEFAULT_TICK_SIZES_FILE
+
+
+def test_tick_sizes_file_is_overridden_by_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-14: WHEN se define `TICK_SIZES_FILE` THEN `Settings` usa esa ruta."""
+    custom = tmp_path / "otros_ticks.toml"
+    monkeypatch.setenv("TICK_SIZES_FILE", str(custom))
+
+    settings = Settings(_env_file=None)
+
+    assert settings.tick_sizes_file == custom
+
+
+def test_env_example_documents_tick_sizes_file() -> None:
+    """`.env.example` documenta `TICK_SIZES_FILE` en su propia sección, comentada y opcional."""
+    lines = _env_example_lines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("# --- Tick size"))
+
+    assert "Opcional" in lines[start + 1]
+    assert lines[start + 2].startswith("# TICK_SIZES_FILE=")
 
 
 def test_settings_load_from_env_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

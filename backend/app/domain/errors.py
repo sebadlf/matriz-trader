@@ -33,3 +33,24 @@ class UnclassifiedInstrumentError(DomainError):
 
     status: ClassVar[int] = 422
     title: ClassVar[str] = "Tipo de instrumento desconocido"
+
+
+class MarketDataSymbolNotFoundError(DomainError):
+    """La market data no tiene una fila para el símbolo pedido (AC-6)."""
+
+    status: ClassVar[int] = 404
+    title: ClassVar[str] = "Símbolo sin market data"
+
+
+class BasePriceUnavailableError(DomainError):
+    """El símbolo no tiene último operado, apertura ni cierre anterior válidos (AC-5)."""
+
+    status: ClassVar[int] = 422
+    title: ClassVar[str] = "Precio base no disponible"
+
+
+class TickSizeNotDefinedError(DomainError):
+    """El tipo de instrumento no tiene tabla de ticks asignada (AC-18)."""
+
+    status: ClassVar[int] = 422
+    title: ClassVar[str] = "Tick size no definido"
