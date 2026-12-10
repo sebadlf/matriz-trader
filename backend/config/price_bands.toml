@@ -1,0 +1,28 @@
+# Bandas de precio por tipo de instrumento.
+# Fuente: Anexo de la Circular BYMA N° 3569, versión 08-09-2025, sección «Bandas de Precio»
+# (byma-docs/BYMA-CIR3569-Anexo_tick_size.pdf).
+#
+# Cada banda es un porcentaje sobre el precio base (último operado, si no apertura,
+# si no cierre anterior). Se aceptan precios en [base × (1 − pct/100), base × (1 + pct/100)],
+# límites incluidos. Escribí el porcentaje entre comillas y con punto decimal: "5.00".
+# Tiene que ser mayor que 0 y menor que 100.
+#
+# Después de editar este archivo, reiniciá el backend.
+
+version = "BYMA-CIR3569-2025-09-08"
+
+[bandas]
+renta_variable = "5.00"
+renta_fija = "3.00"
+
+# Cada InstrumentType va a una banda de [bandas] o a "sin_banda" (no se restringe el precio).
+# Tienen que figurar TODOS los tipos: uno nuevo sin decidir hace fallar el arranque.
+[asignacion]
+ACCION = "renta_variable"
+CEDEAR = "renta_variable"
+BONO = "renta_fija"
+OBLIGACION_NEGOCIABLE = "renta_fija"
+LETRA = "renta_fija"
+FUTURO = "sin_banda"              # no está en el Anexo BYMA (mercado ROFX/A3)
+OPCION_SOBRE_ACCION = "sin_banda"
+OPCION_SOBRE_FUTURO = "sin_banda"

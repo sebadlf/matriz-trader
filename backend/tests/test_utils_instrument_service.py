@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Final, cast
 import httpx
 import pytest
 from market_data_client import (
+    BookLevel,
     EntryValue,
     MarketDataAPIError,
     MarketDataDecodeError,
@@ -22,7 +23,7 @@ from structlog.testing import capture_logs
 if TYPE_CHECKING:
     from matriz_client.types import CFICode
 
-from app.core.config import get_settings
+from app.core.config import DEFAULT_PRICE_BANDS_FILE, get_settings
 from app.domain.errors import (
     BasePriceUnavailableError,
     DomainError,
@@ -32,6 +33,7 @@ from app.domain.errors import (
     TickSizeNotDefinedError,
     UnclassifiedInstrumentError,
 )
+from app.domain.price_bands import PriceBandsConfig
 from app.domain.tick_size import Side, TickSizeConfig
 from app.domain.utils_instrument import CFI_TO_INSTRUMENT_TYPE, InstrumentType
 from app.services.market_data import UNAVAILABLE_DETAIL
@@ -41,9 +43,13 @@ from app.services.utils_instrument import (
     InstrumentTypeCache,
     TickSizeConfigLoadError,
     get_base_price,
+    get_best_possible_price,
     get_instrument_type,
+    get_price_bands_config,
     get_tick_size,
     get_tick_size_config,
+    is_within_price_bands,
+    load_price_bands_config,
     load_tick_size_config,
 )
 
@@ -218,21 +224,29 @@ def test_cache_clear() -> None:
 MD_SYMBOL: Final = "MERV - XMEV - GGAL - 48hs"
 
 
-def make_snapshot(
+def make_snapshot(  # noqa: PLR0913 — un parámetro por entrada del snapshot
     *,
     la: float | None = None,
     op: float | None = None,
     cl: float | None = None,
+    bi: tuple[float | None, ...] = (),
+    of: tuple[float | None, ...] = (),
     symbol: str = MD_SYMBOL,
     market_id: str | None = "BYMA",
 ) -> MarketDataSnapshot:
-    """Snapshot con último operado (`LA`), apertura (`OP`) y cierre anterior (`CL`)."""
+    """Snapshot con último operado (`LA`), apertura (`OP`), cierre anterior (`CL`) y libro."""
     return MarketDataSnapshot(
         symbol=symbol,
         market_id=market_id,
         active=True,
         entries=[],
-        market_data=MarketDataEntries(LA=EntryValue(price=la), OP=op, CL=EntryValue(price=cl)),
+        market_data=MarketDataEntries(
+            LA=EntryValue(price=la),
+            OP=op,
+            CL=EntryValue(price=cl),
+            BI=[BookLevel(price=p, size=1) for p in bi],
+            OF=[BookLevel(price=p, size=1) for p in of],
+        ),
         staleness_seconds=None,
         received_at=0.0,
     )
@@ -464,73 +478,41 @@ def test_get_tick_size_config_uses_settings_file(
 
 # --- get_tick_size -------------------------------------------------------------------------
 
-
-def cfi_for(instrument_type: InstrumentType) -> str:
-    """Un CFI de la tabla que clasifica como `instrument_type`."""
-    return next(cfi for cfi, kind in CFI_TO_INSTRUMENT_TYPE.items() if kind is instrument_type)
-
-
-def make_md_detail(instrument_type: InstrumentType, symbol: str = MD_SYMBOL) -> InstrumentDetail:
-    """Detalle de Matriz para `symbol` en ROFX con el CFI de `instrument_type`."""
-    return make_detail(cfi_for(instrument_type), symbol=symbol)
+HAVA: Final = "MERV - XMEV - HAVA - 48hs"
+GGAL: Final = "MERV - XMEV - GGAL - 48hs"
 
 
 @pytest.mark.parametrize(
     ("symbol", "price", "side", "expected"),
     [
-        ("MERV - XMEV - HAVA - 48hs", 50.0, "BUY", Decimal("0.7")),
-        ("MERV - XMEV - HAVA - 48hs", 100.0, "SELL", Decimal("0.7")),
-        ("MERV - XMEV - HAVA - 48hs", 100.0, "BUY", Decimal(3)),
-        ("MERV - XMEV - GGAL - 48hs", 50.0, "SELL", Decimal("0.3")),
-        ("MERV - XMEV - GGAL - 48hs", 150.0, "BUY", Decimal(9)),
+        (HAVA, Decimal(50), "BUY", Decimal("0.7")),
+        (HAVA, Decimal(100), "SELL", Decimal("0.7")),
+        (HAVA, Decimal(100), "BUY", Decimal(3)),
+        (GGAL, Decimal(50), "SELL", Decimal("0.3")),
+        (GGAL, Decimal(150), "BUY", Decimal(9)),
     ],
 )
-async def test_get_tick_size_uses_type_price_and_config(
-    tick_config: TickSizeConfig, symbol: str, price: float, side: Side, expected: Decimal
+def test_get_tick_size_uses_type_price_and_config(
+    tick_config: TickSizeConfig, symbol: str, price: Decimal, side: Side, expected: Decimal
 ) -> None:
-    """AC-9: consulta tipo y precio una vez cada uno; el tick sale de la config inyectada."""
-    instruments = FakeSource(make_md_detail(InstrumentType.ACCION, symbol))
-    market_data = FakeMarketData([make_snapshot(la=price, symbol=symbol)])
-    tick = await get_tick_size(
-        instruments,
-        market_data,
-        symbol,
-        side,
-        market_data_market_id="BYMA",
-        tick_sizes=tick_config,
-        cache=make_cache(),
-    )
+    """AC-9: el tick sale de la config inyectada según tipo, Panel líder, precio y lado."""
+    tick = get_tick_size(symbol, InstrumentType.ACCION, side, price, tick_sizes=tick_config)
     assert tick == expected
-    assert instruments.calls == [(symbol, "ROFX")]
-    assert market_data.calls == [(symbol, "BYMA")]
 
 
-async def test_get_tick_size_does_not_divide_fixed_income(tick_config: TickSizeConfig) -> None:
+def test_get_tick_size_does_not_divide_fixed_income(tick_config: TickSizeConfig) -> None:
     """Renta fija: un `BONO` a 75 usa la tabla sin dividir el precio por 100."""
-    tick = await get_tick_size(
-        FakeSource(make_md_detail(InstrumentType.BONO)),
-        FakeMarketData([make_snapshot(la=75.0)]),
-        MD_SYMBOL,
-        "BUY",
-        tick_sizes=tick_config,
-        cache=make_cache(),
-    )
+    tick = get_tick_size(MD_SYMBOL, InstrumentType.BONO, "BUY", Decimal(75), tick_sizes=tick_config)
     assert tick == Decimal("0.7")
 
 
 @pytest.mark.usefixtures("clear_tick_caches")
-async def test_get_tick_size_defaults_to_process_config(
+def test_get_tick_size_defaults_to_process_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Sin `tick_sizes` usa `get_tick_size_config()`."""
     monkeypatch.setenv("TICK_SIZES_FILE", str(write_toml(tmp_path)))
-    tick = await get_tick_size(
-        FakeSource(make_md_detail(InstrumentType.CEDEAR)),
-        FakeMarketData([make_snapshot(la=150.0)]),
-        MD_SYMBOL,
-        "SELL",
-        cache=make_cache(),
-    )
+    tick = get_tick_size(MD_SYMBOL, InstrumentType.CEDEAR, "SELL", Decimal(150))
     assert tick == Decimal(3)
 
 
@@ -542,78 +524,462 @@ async def test_get_tick_size_defaults_to_process_config(
         InstrumentType.OPCION_SOBRE_FUTURO,
     ],
 )
-async def test_type_without_table_raises_without_market_data(
+def test_type_without_table_raises(
     tick_config: TickSizeConfig, instrument_type: InstrumentType
 ) -> None:
-    """AC-18: tipo sin tabla → `TickSizeNotDefinedError` con símbolo y tipo; no pide precio."""
-    market_data = FakeMarketData([make_snapshot(la=10.0)])
+    """AC-18: tipo sin tabla → `TickSizeNotDefinedError` con símbolo y tipo."""
     with pytest.raises(TickSizeNotDefinedError) as exc_info:
-        await get_tick_size(
-            FakeSource(make_md_detail(instrument_type)),
-            market_data,
-            MD_SYMBOL,
-            "BUY",
-            tick_sizes=tick_config,
-            cache=make_cache(),
-        )
+        get_tick_size(MD_SYMBOL, instrument_type, "BUY", Decimal(10), tick_sizes=tick_config)
     assert isinstance(exc_info.value, DomainError)
     assert repr(MD_SYMBOL) in exc_info.value.detail
     assert str(instrument_type) in exc_info.value.detail
+
+
+# --- is_within_price_bands -----------------------------------------------------------------
+
+NO_BAND_TYPES: Final = (
+    InstrumentType.FUTURO,
+    InstrumentType.OPCION_SOBRE_ACCION,
+    InstrumentType.OPCION_SOBRE_FUTURO,
+)
+
+
+def cfi_of(instrument_type: InstrumentType) -> str:
+    """Un CFI de la tabla que clasifica como `instrument_type`."""
+    return min(cfi for cfi, t in CFI_TO_INSTRUMENT_TYPE.items() if t is instrument_type)
+
+
+def instrument_source_for(instrument_type: InstrumentType) -> FakeSource:
+    """Fuente de Matriz que devuelve el detalle de `MD_SYMBOL` con el tipo pedido."""
+    return FakeSource(make_detail(cfi_of(instrument_type), symbol=MD_SYMBOL))
+
+
+@pytest.fixture(scope="module")
+def anexo_bands() -> PriceBandsConfig:
+    """Bandas del TOML versionado (Anexo BYMA N° 3569)."""
+    return load_price_bands_config(DEFAULT_PRICE_BANDS_FILE)
+
+
+@pytest.mark.parametrize(
+    ("instrument_type", "base", "price", "expected"),
+    [
+        (InstrumentType.ACCION, 1000.0, "1050", True),
+        (InstrumentType.ACCION, 1000.0, "1050.01", False),
+        (InstrumentType.ACCION, 1000.0, "950", True),
+        (InstrumentType.ACCION, 1000.0, "949.99", False),
+        (InstrumentType.CEDEAR, 1000.0, "1000", True),
+        (InstrumentType.CEDEAR, 1000.0, "1050.01", False),
+        (InstrumentType.BONO, 100.0, "97", True),
+        (InstrumentType.BONO, 100.0, "96.99", False),
+        (InstrumentType.BONO, 100.0, "103", True),
+        (InstrumentType.BONO, 100.0, "103.01", False),
+        (InstrumentType.OBLIGACION_NEGOCIABLE, 100.0, "103.01", False),
+        (InstrumentType.LETRA, 100.0, "96.99", False),
+    ],
+)
+async def test_price_bands_by_type(
+    anexo_bands: PriceBandsConfig,
+    instrument_type: InstrumentType,
+    base: float,
+    price: str,
+    expected: bool,  # noqa: FBT001 — valor esperado del parametrize
+) -> None:
+    """AC-1 a AC-4: 5 % en renta variable y 3 % en renta fija, límites incluidos."""
+    instruments = instrument_source_for(instrument_type)
+    market_data = FakeMarketData([make_snapshot(la=base)])
+    result = await is_within_price_bands(
+        instruments,
+        market_data,
+        MD_SYMBOL,
+        Decimal(price),
+        price_bands=anexo_bands,
+        cache=make_cache(),
+    )
+    assert result is expected
+    assert instruments.calls == [(MD_SYMBOL, "ROFX")]
+    assert market_data.calls == [(MD_SYMBOL, None)]
+
+
+async def test_price_bands_use_base_without_dividing(anexo_bands: PriceBandsConfig) -> None:
+    """AC-5: el precio base de un `BONO` se usa tal cual, sin dividir por 100."""
+    result = await is_within_price_bands(
+        instrument_source_for(InstrumentType.BONO),
+        FakeMarketData([make_snapshot(la=7500.0)]),
+        MD_SYMBOL,
+        Decimal(7725),
+        price_bands=anexo_bands,
+        cache=make_cache(),
+    )
+    assert result is True
+
+
+async def test_price_bands_pass_market_ids(anexo_bands: PriceBandsConfig) -> None:
+    """Los `market_id` de Matriz y de market data se pasan a cada fuente."""
+    instruments = instrument_source_for(InstrumentType.ACCION)
+    market_data = FakeMarketData([make_snapshot(la=1000.0, market_id="BYMA")])
+    result = await is_within_price_bands(
+        instruments,
+        market_data,
+        MD_SYMBOL,
+        Decimal(1000),
+        market_id="ROFX",
+        market_data_market_id="BYMA",
+        price_bands=anexo_bands,
+        cache=make_cache(),
+    )
+    assert result is True
+    assert instruments.calls == [(MD_SYMBOL, "ROFX")]
+    assert market_data.calls == [(MD_SYMBOL, "BYMA")]
+
+
+@pytest.mark.parametrize("price", ["0", "-1", "-0", "NaN", "sNaN", "Infinity", "-Infinity"])
+async def test_invalid_price_is_false_without_queries(
+    anexo_bands: PriceBandsConfig, price: str
+) -> None:
+    """AC-6: precio cero, negativo, NaN o infinito → `False` sin consultar fuentes."""
+    instruments = instrument_source_for(InstrumentType.ACCION)
+    market_data = FakeMarketData([make_snapshot(la=1000.0)])
+    result = await is_within_price_bands(
+        instruments,
+        market_data,
+        MD_SYMBOL,
+        Decimal(price),
+        price_bands=anexo_bands,
+        cache=make_cache(),
+    )
+    assert result is False
+    assert instruments.calls == []
+    assert market_data.calls == []
+
+
+@pytest.mark.parametrize("instrument_type", NO_BAND_TYPES)
+async def test_no_band_type_is_true_without_market_data(
+    anexo_bands: PriceBandsConfig, instrument_type: InstrumentType
+) -> None:
+    """AC-8 (Resolved Decision): tipo `sin_banda` → `True` sin consultar market data."""
+    market_data = FakeMarketData(MarketDataAPIError(500, "boom"))
+    result = await is_within_price_bands(
+        instrument_source_for(instrument_type),
+        market_data,
+        MD_SYMBOL,
+        Decimal(999999),
+        price_bands=anexo_bands,
+        cache=make_cache(),
+    )
+    assert result is True
     assert market_data.calls == []
 
 
 @pytest.mark.parametrize(
     "error",
-    [
-        InstrumentNotFoundError("no existe"),
-        UnclassifiedInstrumentError("sin clasificar"),
-        PrimaryAPIError("ERROR", "boom"),
-    ],
-    ids=["not-found", "unclassified", "primary-api-error"],
+    [PrimaryAPIError("ERROR", "not found"), httpx.ConnectError("boom")],
+    ids=["primary-api-error", "network-error"],
 )
-async def test_propagates_instrument_type_errors(
+async def test_price_bands_propagate_instrument_errors(
+    anexo_bands: PriceBandsConfig, error: Exception
+) -> None:
+    """AC-7: los errores de `get_instrument_type` se propagan sin consultar market data."""
+    market_data = FakeMarketData([make_snapshot(la=1000.0)])
+    with pytest.raises(type(error)) as exc_info:
+        await is_within_price_bands(
+            FakeSource(error),
+            market_data,
+            MD_SYMBOL,
+            Decimal(1000),
+            price_bands=anexo_bands,
+            cache=make_cache(),
+        )
+    assert exc_info.value is error
+    assert market_data.calls == []
+
+
+async def test_price_bands_propagate_unclassified(anexo_bands: PriceBandsConfig) -> None:
+    """AC-7: un CFI sin clasificar se propaga como `UnclassifiedInstrumentError`."""
+    with pytest.raises(UnclassifiedInstrumentError):
+        await is_within_price_bands(
+            FakeSource(make_detail("LRXXXX", symbol=MD_SYMBOL)),
+            FakeMarketData([make_snapshot(la=1000.0)]),
+            MD_SYMBOL,
+            Decimal(1000),
+            price_bands=anexo_bands,
+            cache=make_cache(),
+        )
+
+
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [
+        (MarketDataAPIError(500, "boom"), MarketDataUnavailableError),
+        ([], MarketDataSymbolNotFoundError),
+        ([make_snapshot()], BasePriceUnavailableError),
+    ],
+    ids=["unavailable", "symbol-not-found", "no-base-price"],
+)
+async def test_price_bands_propagate_base_price_errors(
+    anexo_bands: PriceBandsConfig,
+    result: list[MarketDataSnapshot] | Exception,
+    expected: type[DomainError],
+) -> None:
+    """AC-7: los errores de `get_base_price` se propagan sin devolver `True` ni `False`."""
+    with pytest.raises(expected):
+        await is_within_price_bands(
+            instrument_source_for(InstrumentType.ACCION),
+            FakeMarketData(result),
+            MD_SYMBOL,
+            Decimal(1000),
+            price_bands=anexo_bands,
+            cache=make_cache(),
+        )
+
+
+@pytest.fixture
+def clear_price_bands_caches() -> Iterator[None]:
+    """Limpia los cachés de `Settings` y de la config de bandas antes y después."""
+    get_settings.cache_clear()
+    get_price_bands_config.cache_clear()
+    yield
+    get_settings.cache_clear()
+    get_price_bands_config.cache_clear()
+
+
+@pytest.mark.usefixtures("clear_price_bands_caches")
+async def test_price_bands_default_to_process_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-1: sin `price_bands` usa `get_price_bands_config()` (archivo de `Settings`)."""
+    content = DEFAULT_PRICE_BANDS_FILE.read_text(encoding="utf-8")
+    path = tmp_path / "bands.toml"
+    path.write_text(content.replace('renta_variable = "5.00"', 'renta_variable = "1.00"'))
+    monkeypatch.setenv("PRICE_BANDS_FILE", str(path))
+    result = await is_within_price_bands(
+        instrument_source_for(InstrumentType.ACCION),
+        FakeMarketData([make_snapshot(la=1000.0)]),
+        MD_SYMBOL,
+        Decimal(1020),
+        cache=make_cache(),
+    )
+    assert result is False
+
+
+# --- get_best_possible_price ---------------------------------------------------------------
+# `MD_SYMBOL` es GGAL (Panel líder en `TEST_TOML`): tick 0.3 hasta 100 y 9 desde 100.
+
+
+async def best_price(
+    snapshots: list[MarketDataSnapshot] | Exception,
+    side: Side,
+    tick_config: TickSizeConfig,
+    instrument_type: InstrumentType = InstrumentType.ACCION,
+) -> Decimal | None:
+    """`get_best_possible_price` de `MD_SYMBOL` con dobles y la config de ticks de prueba."""
+    return await get_best_possible_price(
+        instrument_source_for(instrument_type),
+        FakeMarketData(snapshots),
+        MD_SYMBOL,
+        side,
+        tick_sizes=tick_config,
+        cache=make_cache(),
+    )
+
+
+@pytest.mark.parametrize(
+    ("side", "expected"),
+    [("BUY", Decimal("60.3")), ("SELL", Decimal("64.7"))],
+)
+async def test_best_price_uses_book_top_and_tick(
+    tick_config: TickSizeConfig, side: Side, expected: Decimal
+) -> None:
+    """AC-12, AC-13: `BUY` → mejor bid + tick; `SELL` → mejor ask - tick. Libro desordenado."""
+    snapshot = make_snapshot(la=10.0, bi=(50.0, 60.0, 55.0), of=(70.0, 65.0, 80.0))
+    price = await best_price([snapshot], side, tick_config)
+    assert price == expected
+    assert type(price) is Decimal
+
+
+@pytest.mark.parametrize("invalid", INVALID_PRICES)
+async def test_best_price_ignores_invalid_levels(
+    tick_config: TickSizeConfig, invalid: float | None
+) -> None:
+    """AC-14: un nivel `None`, NaN, ±inf, cero o negativo cuenta como ausente."""
+    snapshot = make_snapshot(bi=(invalid, 40.0), of=(invalid, 45.0))
+    assert await best_price([snapshot], "BUY", tick_config) == Decimal("40.3")
+    assert await best_price([snapshot], "SELL", tick_config) == Decimal("44.7")
+
+
+@pytest.mark.parametrize(
+    ("side", "expected"),
+    [("BUY", Decimal("50.3")), ("SELL", Decimal("49.7"))],
+)
+@pytest.mark.parametrize("invalid", INVALID_PRICES)
+async def test_best_price_falls_back_to_base_price(
+    tick_config: TickSizeConfig, invalid: float | None, side: Side, expected: Decimal
+) -> None:
+    """AC-15: sin niveles válidos del lado pedido usa el precio base con el mismo tick."""
+    snapshot = make_snapshot(la=invalid, op=50.0, bi=(invalid,), of=(invalid,))
+    assert await best_price([snapshot], side, tick_config) == expected
+
+
+async def test_best_price_buy_ignores_asks_and_sell_ignores_bids(
+    tick_config: TickSizeConfig,
+) -> None:
+    """AC-12, AC-13: cada lado mira solo su punta; la otra no evita el fallback."""
+    only_asks = make_snapshot(la=50.0, of=(70.0,))
+    only_bids = make_snapshot(la=50.0, bi=(30.0,))
+    assert await best_price([only_asks], "BUY", tick_config) == Decimal("50.3")
+    assert await best_price([only_bids], "SELL", tick_config) == Decimal("49.7")
+
+
+@pytest.mark.parametrize(
+    "snapshots",
+    [[], [make_snapshot(la=1.0, symbol="MERV - XMEV - YPFD - 48hs")], [make_snapshot()]],
+    ids=["symbol-not-found", "other-symbol", "no-base-price"],
+)
+@pytest.mark.parametrize("side", ["BUY", "SELL"])
+async def test_best_price_none_without_reference(
+    tick_config: TickSizeConfig, snapshots: list[MarketDataSnapshot], side: Side
+) -> None:
+    """AC-16: sin punta y sin precio base (o sin el símbolo en market data) → `None`."""
+    assert await best_price(snapshots, side, tick_config) is None
+
+
+async def test_best_price_none_for_no_data_row(tick_config: TickSizeConfig) -> None:
+    """AC-16: la fila «sin datos» de `get_latest` no tiene libro ni precio base → `None`."""
+    assert await best_price([make_no_data_row()], "BUY", tick_config) is None
+
+
+@pytest.mark.parametrize("ask", [0.3, 0.2])
+async def test_best_price_sell_not_positive_is_none(
+    tick_config: TickSizeConfig, ask: float
+) -> None:
+    """AC-19: si `SELL` queda en cero o negativo → `None`."""
+    assert await best_price([make_snapshot(of=(ask,))], "SELL", tick_config) is None
+
+
+@pytest.mark.parametrize(
+    ("side", "expected"),
+    [("BUY", Decimal(109)), ("SELL", Decimal("99.7"))],
+)
+async def test_best_price_tick_at_range_limit(
+    tick_config: TickSizeConfig, side: Side, expected: Decimal
+) -> None:
+    """Resolved Decision: en un límite, `BUY` usa el tick siguiente y `SELL` el que termina ahí."""
+    snapshot = make_snapshot(bi=(100.0,), of=(100.0,))
+    assert await best_price([snapshot], side, tick_config) == expected
+
+
+async def test_best_price_is_exact_decimal(tick_config: TickSizeConfig) -> None:
+    """AC-20: `0.1` se convierte vía `str` y la suma es exacta: `0.4`, sin ruido de `float`."""
+    price = await best_price([make_snapshot(bi=(0.1,))], "BUY", tick_config)
+    assert price == Decimal("0.4")
+    assert str(price) == "0.4"
+
+
+async def test_best_price_single_market_data_call_with_market_ids(
+    tick_config: TickSizeConfig,
+) -> None:
+    """Una sola llamada a `get_latest` con el `market_id` de market data; Matriz con el suyo."""
+    instruments = instrument_source_for(InstrumentType.ACCION)
+    market_data = FakeMarketData(
+        [make_snapshot(bi=(1.0,), market_id="OTRO"), make_snapshot(bi=(50.0,), market_id="BYMA")]
+    )
+    price = await get_best_possible_price(
+        instruments,
+        market_data,
+        MD_SYMBOL,
+        "BUY",
+        market_id="ROFX",
+        market_data_market_id="BYMA",
+        tick_sizes=tick_config,
+        cache=make_cache(),
+    )
+    assert price == Decimal("50.3")
+    assert instruments.calls == [(MD_SYMBOL, "ROFX")]
+    assert market_data.calls == [(MD_SYMBOL, "BYMA")]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        MarketDataAPIError(503, "down"),
+        MarketDataDecodeError(".BI", "list", "str", "MarketDataEntries"),
+        httpx.ConnectError("boom"),
+    ],
+    ids=["api-error", "decode-error", "network-error"],
+)
+async def test_best_price_propagates_unavailable(
     tick_config: TickSizeConfig, error: Exception
 ) -> None:
-    """AC-19: un error de `get_instrument_type` se propaga intacto, sin pedir precio."""
-    market_data = FakeMarketData([make_snapshot(la=10.0)])
-    with pytest.raises(type(error)) as exc_info:
-        await get_tick_size(
-            FakeSource(error),
+    """AC-17: un error de red o de `market-data-client` se propaga como error tipado."""
+    with pytest.raises(MarketDataUnavailableError) as exc_info:
+        await best_price(error, "BUY", tick_config)
+    assert exc_info.value.__cause__ is error
+
+
+@pytest.mark.parametrize("instrument_type", NO_BAND_TYPES)
+async def test_best_price_type_without_tick_table_raises(
+    tick_config: TickSizeConfig, instrument_type: InstrumentType
+) -> None:
+    """AC-18: tipo sin tabla de ticks → `TickSizeNotDefinedError` sin consultar market data."""
+    market_data = FakeMarketData([make_snapshot(bi=(50.0,))])
+    with pytest.raises(TickSizeNotDefinedError):
+        await get_best_possible_price(
+            instrument_source_for(instrument_type),
             market_data,
             MD_SYMBOL,
             "BUY",
             tick_sizes=tick_config,
             cache=make_cache(),
         )
-    assert exc_info.value is error
+    assert market_data.calls == []
+
+
+async def test_best_price_propagates_unclassified(tick_config: TickSizeConfig) -> None:
+    """AC-18: un CFI sin clasificar se propaga sin consultar market data."""
+    market_data = FakeMarketData([make_snapshot(bi=(50.0,))])
+    with pytest.raises(UnclassifiedInstrumentError):
+        await get_best_possible_price(
+            FakeSource(make_detail("LRXXXX", symbol=MD_SYMBOL)),
+            market_data,
+            MD_SYMBOL,
+            "SELL",
+            tick_sizes=tick_config,
+            cache=make_cache(),
+        )
     assert market_data.calls == []
 
 
 @pytest.mark.parametrize(
     "error",
-    [
-        BasePriceUnavailableError("sin precio"),
-        MarketDataUnavailableError("caído"),
-        MarketDataSymbolNotFoundError("sin símbolo"),
-    ],
-    ids=["no-price", "unavailable", "symbol-not-found"],
+    [PrimaryAPIError("ERROR", "not found"), httpx.ConnectError("boom")],
+    ids=["primary-api-error", "network-error"],
 )
-async def test_propagates_base_price_errors(
-    tick_config: TickSizeConfig, monkeypatch: pytest.MonkeyPatch, error: DomainError
+async def test_best_price_propagates_instrument_errors(
+    tick_config: TickSizeConfig, error: Exception
 ) -> None:
-    """AC-19: un error de `get_base_price` se propaga intacto desde `get_tick_size`."""
-
-    async def failing_base_price(*_args: object, **_kwargs: object) -> Decimal:
-        raise error
-
-    monkeypatch.setattr("app.services.utils_instrument.get_base_price", failing_base_price)
+    """AC-18: los errores de `get_instrument_type` se propagan intactos."""
     with pytest.raises(type(error)) as exc_info:
-        await get_tick_size(
-            FakeSource(make_md_detail(InstrumentType.ACCION)),
-            FakeMarketData([]),
+        await get_best_possible_price(
+            FakeSource(error),
+            FakeMarketData([make_snapshot(bi=(50.0,))]),
             MD_SYMBOL,
-            "BUY",
+            "SELL",
             tick_sizes=tick_config,
             cache=make_cache(),
         )
     assert exc_info.value is error
+
+
+@pytest.mark.usefixtures("clear_tick_caches")
+async def test_best_price_defaults_to_process_tick_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sin `tick_sizes` usa `get_tick_size_config()` (archivo de `Settings`)."""
+    monkeypatch.setenv("TICK_SIZES_FILE", str(write_toml(tmp_path)))
+    price = await get_best_possible_price(
+        instrument_source_for(InstrumentType.ACCION),
+        FakeMarketData([make_snapshot(bi=(50.0,))]),
+        MD_SYMBOL,
+        "BUY",
+        cache=make_cache(),
+    )
+    assert price == Decimal("50.3")

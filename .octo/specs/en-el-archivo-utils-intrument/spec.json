@@ -1,0 +1,10 @@
+{
+  "id": "en-el-archivo-utils-intrument",
+  "name": "En el archivo utils_intrument",
+  "kind": "feature",
+  "phase": "done",
+  "path": "/Users/sebadlf/development/matriz-trader/.octo/specs/en-el-archivo-utils-intrument",
+  "createdAt": "2026-12-10T00:36:20.698Z",
+  "updatedAt": "2026-12-10T02:28:16.053Z",
+  "brief": "En el archivo utils_intrument.py \n\nCrear la funcion is_within_price_bands(symbol, price): boolean usando la informacion de byma-docs/BYMA-CIR3569-Anexo_tick_size.pdf. Similar a otras funciones quiero que la parametrizacion este dentro de un archivo de cofiguracion. La logica debe usar como precio de referencia el obtenido de get_base_price(symbol).\n\nCrear la funcion get_best_possible_price(symbol, side): Optional[float] para el symbol dado el precio base a partir del side, si es buy debe obtener el precio de compra mas cercano del bid y si es sell debe obtener el precio de venta mas cercano del ask. Luego debe sumar o restar el tick size para el symbol y side dado. De no haber un precio de referencia en el bid/ask se debe obtener el mismo usando get_base_price(symbol). Si aun asi no se consigue un precio, se debe devolver None.\n\nEn el archivo utils_intrument.py \n\nCrear la funcion is_within_price_bands(symbol, price): boolean usando la informacion de byma-docs/BYMA-CIR3569-Anexo_tick_size.pdf. Similar a otras funciones quiero que la parametrizacion este dentro de un archivo de cofiguracion. La logica debe usar como precio de referencia el obtenido de get_base_price(symbol).\n\nCrear la funcion get_best_possible_price(symbol, side): Optional[float] para el symbol dado el precio base a partir del side, si es buy debe obtener el precio de compra mas cercano del bid y si es sell debe obtener el precio de venta mas cercano del ask. Luego debe sumar o restar el tick size para el symbol y side dado. De no haber un precio de referencia en el bid/ask se debe obtener el mismo usando get_base_price(symbol). Si aun asi no se consigue un precio, se debe devolver None."
+}

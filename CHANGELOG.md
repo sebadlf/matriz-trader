@@ -7,6 +7,26 @@ y el proyecto usa [Semantic Versioning](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-09
+
+### Added
+
+- `is_within_price_bands(instrument_source, market_data_source, symbol, price)` (`backend/app/services/utils_instrument.py`): `True` si `price` cae dentro de la banda del tipo de instrumento sobre el precio base, límites incluidos (`[base × (1 − pct/100), base × (1 + pct/100)]`, sin redondear al tick ni dividir por 100). Un precio cero, negativo, NaN o infinito devuelve `False` sin consultar ninguna fuente. Los tipos asignados a `"sin_banda"` (`FUTURO`, `OPCION_SOBRE_ACCION`, `OPCION_SOBRE_FUTURO`) devuelven `True` sin consultar market data. Los errores de clasificación y de market data se propagan.
+- `get_best_possible_price(instrument_source, market_data_source, symbol, side)`: mejor punta del libro desplazada un tick (`BUY`: mejor bid + tick; `SELL`: mejor ask − tick), con una sola llamada a `get_latest`. Ignora niveles `None`, NaN, infinitos, cero o negativos. Si el lado está vacío, usa el precio base del mismo snapshot. Devuelve `None` si no hay precio de referencia, si la market data no tiene el símbolo o si en `SELL` el resultado queda ≤ 0. `TickSizeNotDefinedError` se lanza antes de consultar market data; `MarketDataUnavailableError` y `UnclassifiedInstrumentError` se propagan.
+- `backend/config/price_bands.toml`: bandas del Anexo de la Circular BYMA N° 3569 (versión 08-09-2025): 5 % para renta variable (`ACCION`, `CEDEAR`) y 3 % para renta fija (`BONO`, `OBLIGACION_NEGOCIABLE`, `LETRA`). Tiene que asignar todos los `InstrumentType`.
+- Dominio puro `backend/app/domain/price_bands.py` (`parse_price_bands_config`, `band_limits`, `is_price_within_band`) y `backend/app/domain/best_price.py` (`is_valid_price`, `best_level_price`, `shift_by_tick`), con aritmética `Decimal` exacta.
+- Variable opcional `PRICE_BANDS_FILE` (`Settings.price_bands_file`) para apuntar a otro archivo de bandas. Por defecto usa `backend/config/price_bands.toml`.
+
+### Changed
+
+- **Cambio de firma:** `get_tick_size` pasa de `async get_tick_size(instrument_source, market_data_source, symbol, side)` a la función sincrónica y sin I/O `get_tick_size(symbol, instrument_type, side, price, *, tick_sizes=None)`. Ya no resuelve el tipo ni consulta el precio base: devuelve el tick del rango donde cae `price` en la tabla del tipo (`symbol` decide Panel líder o general en `ACCION`). Un tipo sin tabla sigue lanzando `TickSizeNotDefinedError`.
+- El backend carga la tabla de bandas al arrancar y registra `price_bands_loaded` con la versión y la ruta. Si el archivo falta o es inválido (porcentaje no decimal, ≤ 0 o ≥ 100, tipo desconocido o sin asignar, banda inexistente), no arranca y el error nombra el archivo y la clave.
+- El contrato «Dominio puro» de import-linter prohíbe también `market_data_client` en `app.domain`.
+
+### Notas
+
+- `get_best_possible_price` no verifica que el resultado quede dentro de las bandas ni que no cruce la punta contraria del libro, y no redondea al tick un precio de referencia que no sea múltiplo del tick.
+
 ## [0.6.0] - 2026-12-07
 
 ### Added

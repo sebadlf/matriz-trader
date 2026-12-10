@@ -131,7 +131,7 @@ layers = [
 name = "Dominio puro"
 type = "forbidden"
 source_modules = ["app.domain"]
-forbidden_modules = ["fastapi", "sqlalchemy", "httpx", "matriz_client"]
+forbidden_modules = ["fastapi", "sqlalchemy", "httpx", "matriz_client", "market_data_client"]
 
 [[tool.importlinter.contracts]]
 name = "API sin acceso directo a la DB"

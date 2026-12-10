@@ -19,6 +19,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 ROOT_ENV_FILE: Final = Path(__file__).resolve().parents[3] / ".env"  # <repo>/.env
 # <repo>/backend/config/tick_sizes.toml en local; /app/config/tick_sizes.toml en la imagen.
 DEFAULT_TICK_SIZES_FILE: Final = Path(__file__).resolve().parents[2] / "config" / "tick_sizes.toml"
+# <repo>/backend/config/price_bands.toml en local; /app/config/price_bands.toml en la imagen.
+DEFAULT_PRICE_BANDS_FILE: Final = (
+    Path(__file__).resolve().parents[2] / "config" / "price_bands.toml"
+)
 
 # Defaults de cada librería (entornos de prueba, no producción).
 PRIMARY_BASE_URL_DEFAULT: Final = HttpUrl("https://api.remarkets.primary.com.ar")
@@ -56,8 +60,9 @@ class Settings(BaseSettings):
     market_data_auth0_token_url: HttpUrl
     market_data_base_url: HttpUrl = MARKET_DATA_BASE_URL_DEFAULT
 
-    # --- Tick size ---
+    # --- Tick size y bandas de precio ---
     tick_sizes_file: Path = DEFAULT_TICK_SIZES_FILE
+    price_bands_file: Path = DEFAULT_PRICE_BANDS_FILE
 
     @field_validator("primary_password", "market_data_client_secret")
     @classmethod

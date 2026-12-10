@@ -11,6 +11,7 @@ import structlog
 from pydantic import HttpUrl
 
 from app.core.config import (
+    DEFAULT_PRICE_BANDS_FILE,
     DEFAULT_TICK_SIZES_FILE,
     MARKET_DATA_BASE_URL_DEFAULT,
     PRIMARY_BASE_URL_DEFAULT,
@@ -73,6 +74,42 @@ def test_env_example_documents_tick_sizes_file() -> None:
 
     assert "Opcional" in lines[start + 1]
     assert lines[start + 2].startswith("# TICK_SIZES_FILE=")
+
+
+def test_default_price_bands_file_points_to_versioned_toml() -> None:
+    """AC-4: el default es `backend/config/price_bands.toml`, versionado en el repo."""
+    assert BACKEND_DIR / "config" / "price_bands.toml" == DEFAULT_PRICE_BANDS_FILE
+    assert DEFAULT_PRICE_BANDS_FILE.is_file()
+
+
+def test_price_bands_file_defaults_to_backend_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    """AC-4: WHEN no se define `PRICE_BANDS_FILE` THEN se usa `backend/config/price_bands.toml`."""
+    monkeypatch.delenv("PRICE_BANDS_FILE", raising=False)
+
+    settings = Settings(_env_file=None)
+
+    assert settings.price_bands_file == DEFAULT_PRICE_BANDS_FILE
+
+
+def test_price_bands_file_is_overridden_by_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-9: WHEN se define `PRICE_BANDS_FILE` THEN `Settings` usa esa ruta."""
+    custom = tmp_path / "otras_bandas.toml"
+    monkeypatch.setenv("PRICE_BANDS_FILE", str(custom))
+
+    settings = Settings(_env_file=None)
+
+    assert settings.price_bands_file == custom
+
+
+def test_env_example_documents_price_bands_file() -> None:
+    """`.env.example` documenta `PRICE_BANDS_FILE` en su propia sección, comentada y opcional."""
+    lines = _env_example_lines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("# --- Bandas de precio"))
+
+    assert "Opcional" in lines[start + 1]
+    assert lines[start + 2].startswith("# PRICE_BANDS_FILE=")
 
 
 def test_settings_load_from_env_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

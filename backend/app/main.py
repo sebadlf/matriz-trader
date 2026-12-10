@@ -18,7 +18,7 @@ from app.api.router import api_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.session import build_engine, build_session_factory
-from app.services.utils_instrument import get_tick_size_config
+from app.services.utils_instrument import get_price_bands_config, get_tick_size_config
 
 logger = structlog.get_logger(__name__)
 
@@ -40,6 +40,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # archivo y la tabla: nunca se arranca con una tabla parcial.
     tick_sizes = get_tick_size_config()
     logger.info("tick_sizes_loaded", version=tick_sizes.version, file=str(settings.tick_sizes_file))
+    # Lo mismo con el TOML de bandas: inválido o faltante → no arranca (AC-10).
+    price_bands = get_price_bands_config()
+    logger.info(
+        "price_bands_loaded", version=price_bands.version, file=str(settings.price_bands_file)
+    )
     engine = build_engine(str(settings.database_url))
     app.state.session_factory = build_session_factory(engine)
     try:
